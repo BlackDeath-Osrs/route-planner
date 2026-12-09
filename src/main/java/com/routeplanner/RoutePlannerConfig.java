@@ -287,14 +287,26 @@ public interface RoutePlannerConfig extends Config {
     @ConfigItem(
         keyName = "pathfinder",
         name = "Pathfinder",
-        description = "Which pathfinder shows the way to each step. Shortest Path sets the step as the"
-            + " Shortest Path plugin's target, and that plugin draws the route with its own look,"
-            + " settings and teleports; Route Planner's path settings then don't apply. The built-in"
-            + " pathfinder is used while sailing, and when that plugin isn't installed or enabled.",
-        position = 199,
+        description = "Which pathfinder builds the waypoint path. Shortest Path uses the Shortest Path"
+            + " plugin's routing (including any teleports its own settings allow) and falls back to"
+            + " the built-in pathfinder when that plugin isn't installed or enabled.",
+        position = 198,
         section = waypointSection
     )
     default PathfinderMode pathfinder() { return PathfinderMode.BUILT_IN; }
+
+    @ConfigItem(
+        keyName = "shortestPathDraws",
+        name = "Shortest Path draws route",
+        description = "With the Shortest Path pathfinder: set each step as the Shortest Path plugin's"
+            + " target (like its \"Set Target\") and let it draw the route with its own look, settings"
+            + " and teleports; Route Planner's path settings then don't apply. The target is cleared"
+            + " when the step is done, unless you've set another one yourself. Off: Route Planner"
+            + " asks Shortest Path for the route and draws it itself.",
+        position = 199,
+        section = waypointSection
+    )
+    default boolean shortestPathDraws() { return false; }
 
     @ConfigItem(
         keyName = "shoalRoutesAlways",
