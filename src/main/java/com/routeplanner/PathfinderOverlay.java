@@ -34,8 +34,6 @@ public class PathfinderOverlay extends Overlay {
     private WorldCollisionMap collisionMap = null;
     private boolean loadAttempted = false;
     private Map<WorldPoint, List<WorldPoint>> transports = new HashMap<>();
-    /** Shortest Path's descriptions of the jumps on cachedPath, when its path is the one in use. */
-    private volatile List<Transport> cachedJumps = Collections.emptyList();
     /** The transition currently being routed to, if the active step is on a different plane than
      *  the player. Null whenever no plane redirect is in effect. Read by the overlay/highlight code
      *  to know what (if anything) to highlight as the "climb this" object. */
@@ -85,7 +83,8 @@ public class PathfinderOverlay extends Overlay {
         lastPlayer = null;
         lastTarget = null;
         cancelSearch();
-        shortestPath.reset();
+        targetArea = null;   // pick the area's tile again from where the player is now
+        shortestPath.resend();
     }
 
     /** Stops the search thread; called when the plugin shuts down. */
@@ -138,7 +137,6 @@ public class PathfinderOverlay extends Overlay {
             log.warn("Route Planner: path search failed", e);
             cachedPath = new ArrayList<>();
         }
-        cachedJumps = Collections.emptyList();
         if (config.recordTrace()) {
             log.info("[RP-TRACE] BUILT-IN to {}: tiles={} end={} jumps={}", target, cachedPath.size(),
                 cachedPath.isEmpty() ? null : cachedPath.get(cachedPath.size() - 1), describeJumps(cachedPath));
@@ -199,14 +197,6 @@ public class PathfinderOverlay extends Overlay {
      */
     /** The stairs last written to the bug report log (activeTransition itself is reset each update). */
     private Transport lastLoggedTransition;
-
-    /** Shortest Path's description of the jump from a to b on the path in use, or null. */
-    private Transport shortestPathJump(WorldPoint a, WorldPoint b) {
-        for (Transport t : cachedJumps) {
-            if (t.origin.equals(a) && t.destination.equals(b)) return t;
-        }
-        return null;
-    }
 
     private static boolean sameTransition(Transport a, Transport b) {
         if (a == null || b == null) return a == b;
@@ -288,15 +278,11 @@ public class PathfinderOverlay extends Overlay {
             if (otherFloor(a, at)) return null;
             Transport dock = sailingDocks.crossing(a, b);
             if (dock != null) return dock;
-            Transport sp = shortestPathJump(a, b);
-            // A Shortest Path teleport counts anywhere, surface to surface too
-            if (sp != null && sp.teleport) return sp;
             if (floorChange(a, b)) {
                 int back = bounceEnd(i);
                 if (back >= 0) { i = back - 1; continue; }   // carry on from the landing tile
                 Transport known = TransportLoader.find(a, b);
-                if (known != null) return known;
-                return sp != null ? sp : new Transport(a, b, null, -1);
+                return known != null ? known : new Transport(a, b, null, -1);
             }
             // Same floor: a raft, a rope swing, an agility shortcut. Doors and gates (one tile) aren't
             // worth pointing at, so only longer jumps with an object to click count.
@@ -335,14 +321,14 @@ public class PathfinderOverlay extends Overlay {
     private void updatePath() {
         tickCount++;
         if (tickCount % 2 != 0) return;
-        // Shortest Path stopped answering: force a rebuild so the built-in pathfinder takes over.
-        if (shortestPath.tick()) lastPlayer = null;
-        if (plugin.getActiveRoute() == null) return;
+        // Every way out below that doesn't hand the target to Shortest Path takes ours back off it.
+        if (plugin.getActiveRoute() == null) { shortestPath.release(); return; }
         RouteStep step = plugin.getActiveRoute().getActiveStep();
-        if (step == null) { return; }
+        if (step == null) { shortestPath.release(); return; }
         // If locationReached but the arrival-hold timer is still counting down,
         // keep the cached path alive so the line/tile linger for that many ticks.
         if (step.isLocationReached()) {
+            shortestPath.release();
             if (plugin.getArrivalHoldTicksRemaining() <= 0) {
                 cachedPath = new ArrayList<>();
             }
@@ -354,6 +340,7 @@ public class PathfinderOverlay extends Overlay {
         // and the built-in map has no instances, so walk the loaded scene to it instead.
         Predicate<String> houseObject = PortalNexus.houseObjectName(step);
         if (houseObject != null && client.getTopLevelWorldView().isInstance()) {
+            shortestPath.release();
             updateHousePath(houseObject);
             return;
         }
@@ -372,7 +359,7 @@ public class PathfinderOverlay extends Overlay {
         SpiritTrees.Tree tree = boarding || ring != null || renu != null ? null : spiritTreeToTake(step);
         WorldPoint treeTile = tree == null ? null : tree.tileNearest(Sailing.position(client));
         if (treeTile != null) target = treeTile;
-        if (target == null) { cachedPath = new ArrayList<>(); return; }
+        if (target == null) { shortestPath.release(); cachedPath = new ArrayList<>(); return; }
 
         WorldPoint player = Sailing.position(client);
         if (player == null) return;
@@ -403,11 +390,29 @@ public class PathfinderOverlay extends Overlay {
             activeTransition = new Transport(
                 step.getTransitionPoint(), step.getWorldPoint(), "Climb", 0);
         }
+
+        // Shortest Path picked: it gets the target (like its own "Set Target") and finds, draws and
+        // updates the route itself, so Route Planner draws none. It can't route a boat yet, so
+        // sailing always uses the built-in search.
+        if (shortestPath.isActive() && !sailing) {
+            cancelSearch();
+            cachedPath = new ArrayList<>();
+            lastTarget = null;   // switching back to the built-in pathfinder plans from scratch
+            lastPlayer = null;
+            // A step with an area: aim for a tile in it the player can stand on, since the step's own
+            // tile may be a tree or water that Shortest Path can't reach. activeTransition is set
+            // whenever the target is a ring, tree, dock or stairs on the way instead of the step.
+            TileArea area = activeTransition == null ? plugin.areaOf(step) : null;
+            if (area != null) target = areaTarget(area, player, target);
+            shortestPath.show(target);
+            return;
+        }
+        shortestPath.release();
+
         if (player.distanceTo(target) <= 3 || (sailing && Sailing.isWithin(client, target, 3))) {
             cachedPath = new ArrayList<>();
             return;
         }
-        applyShortestPathResult(player, target, exactTargetMatch, sailing);
         applySearchResult(player, target, sailing);
 
         // Only rebuild if player moved to a new tile or target changed
@@ -444,16 +449,6 @@ public class PathfinderOverlay extends Overlay {
                     lastFailedTarget = null;
                 } else if (onIdx == 0) {
                     lastFailedTarget = null;
-                } else if (shortestPath.isActive() && !sailing) {
-                    // Shortest Path can't route a boat yet, so sailing always uses the built-in search.
-                    // Asynchronous: the answer is picked up by applyShortestPathResult on a later update.
-                    // A long route can keep it busy for seconds, so a new target also gets the built-in
-                    // search (well under a second), drawn until Shortest Path's answer replaces it.
-                    if (targetChanged) {
-                        cachedPath = new ArrayList<>();
-                        startSearch(player, target, exactTargetMatch, sailing);
-                    }
-                    shortestPath.request(player, target);
                 } else {
                     if (targetChanged) cachedPath = new ArrayList<>();
                     startSearch(player, target, exactTargetMatch, sailing);
@@ -461,44 +456,42 @@ public class PathfinderOverlay extends Overlay {
         }
     }
 
+    /** The area last given to Shortest Path, and the tile in it picked as the target. */
+    private TileArea targetArea;
+    private WorldPoint targetAreaTile;
+
+    /**
+     * The walkable tile in {@code area} nearest the player, picked once per area so Shortest Path's
+     * target doesn't move (and its path restart) with every step the player takes. {@code fallback}
+     * when the collision map isn't loaded yet or no tile in the area can be stood on.
+     */
+    private WorldPoint areaTarget(TileArea area, WorldPoint player, WorldPoint fallback) {
+        if (area == targetArea) return targetAreaTile;
+        if (collisionMap == null || !collisionMap.isLoaded()) return fallback;
+        WorldPoint best = null;
+        long bestDist = Long.MAX_VALUE;
+        for (WorldPoint p : area.points()) {
+            if (!canLeave(p.getX(), p.getY(), p.getPlane())) continue;   // blocked: a tree, water, a wall
+            long dx = p.getX() - player.getX(), dy = p.getY() - player.getY();
+            long d = dx * dx + dy * dy;   // straight-line, so the pick sits square in front of the player
+            if (d < bestDist) { bestDist = d; best = p; }
+        }
+        targetArea = area;
+        targetAreaTile = best != null ? best : fallback;
+        if (config.recordTrace()) log.info("[RP-TRACE] SP AREA tile {} (step tile {})", targetAreaTile, fallback);
+        return targetAreaTile;
+    }
+
     private void updateHousePath(Predicate<String> objectName) {
         cancelSearch();
         lastTarget = null;   // stepping out of the house plans the rest from scratch
         activeTransition = null;
-        cachedJumps = Collections.emptyList();
         Player me = client.getLocalPlayer();
         if (me == null) return;
         LocalPoint at = me.getLocalLocation();
         List<GameObject> objects = PortalNexus.findObjects(client, objectName);
         cachedPath = objects.isEmpty() ? new ArrayList<>()
             : new ArrayList<>(ScenePath.toObjects(client.getTopLevelWorldView(), at.getSceneX(), at.getSceneY(), objects));
-    }
-
-    /**
-     * Installs a Shortest Path answer for this target once it has arrived. Falls back to the
-     * built-in search when Shortest Path couldn't get there (e.g. its own settings exclude a
-     * transport the route needs), so switching pathfinders never loses a path we could draw.
-     */
-    private void applyShortestPathResult(WorldPoint player, WorldPoint target, boolean exact, boolean sailing) {
-        ShortestPathBridge.Result result = shortestPath.takeResult(target);
-        if (result == null) return;
-        if (result.cancelled) { lastPlayer = null; return; }   // re-ask on the next update
-
-        List<WorldPoint> path = result.path;
-        // Like buildPath, a path ending next to the target is good enough unless the step needs
-        // the exact tile: the target is often an NPC or object tile that can't be stood on.
-        boolean usable = result.reached || (!exact && !path.isEmpty()
-            && path.get(path.size() - 1).distanceTo(target) <= 1);
-        if (config.recordTrace()) log.info("[RP-TRACE] SP {} for {}", usable ? "USED" : "NOT USED, built-in instead", target);
-        if (!usable) {
-            startSearch(player, target, exact, sailing);
-            return;
-        }
-        cancelSearch();   // a stand-in built-in search still running mustn't overwrite this
-        cachedPath = new ArrayList<>(path);
-        cachedJumps = result.jumps;
-        trimCachedPathTo(indexOnPath(player, 1));
-        lastFailedTarget = cachedPath.isEmpty() ? target : null;
     }
 
     @Inject
@@ -555,10 +548,6 @@ public class PathfinderOverlay extends Overlay {
             for (WorldPoint wp : cachedPath) {
                 if (otherFloor(wp, player)) break;
                 if (!path.isEmpty() && floorChange(path.get(path.size() - 1), wp)) break;
-                if (!path.isEmpty()) {
-                    Transport sp = shortestPathJump(path.get(path.size() - 1), wp);
-                    if (sp != null && sp.teleport) break;
-                }
                 if (!path.isEmpty() && sailingDocks.crossing(path.get(path.size() - 1), wp) != null) break;
                 path.add(wp);
                 if (area != null && area.contains(wp)) break;

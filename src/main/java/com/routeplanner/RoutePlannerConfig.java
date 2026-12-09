@@ -287,9 +287,10 @@ public interface RoutePlannerConfig extends Config {
     @ConfigItem(
         keyName = "pathfinder",
         name = "Pathfinder",
-        description = "Which pathfinder builds the waypoint path. Shortest Path uses the Shortest Path"
-            + " plugin's routing (including any teleports its own settings allow) and falls back to"
-            + " the built-in pathfinder when that plugin isn't installed or enabled.",
+        description = "Which pathfinder shows the way to each step. Shortest Path sets the step as the"
+            + " Shortest Path plugin's target, and that plugin draws the route with its own look,"
+            + " settings and teleports; Route Planner's path settings then don't apply. The built-in"
+            + " pathfinder is used while sailing, and when that plugin isn't installed or enabled.",
         position = 199,
         section = waypointSection
     )

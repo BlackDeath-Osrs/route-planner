@@ -249,7 +249,7 @@ public class RoutePlannerPlugin extends Plugin {
         bankFilterButton.reset();
         tileMenuHandler.shutDown();
         skillingNpcHighlighter.shutDown();
-        shortestPathBridge.reset();
+        shortestPathBridge.shutDown();
     }
 
     public void createRoute(String name) {
