@@ -155,6 +155,8 @@ Browse and install community-made routes from the **Hub** tab.
 
 Pathfinding relies on collision-map and transport data from the excellent [Shortest Path](https://github.com/Skretzo/shortest-path) plugin by Runemoro and Skretzo. See [`NOTICE`](NOTICE) for third-party attribution.
 
+Thanks to [bhughes339](https://github.com/bhughes339) for the **Shortest Path draws route** option ([#6](https://github.com/BlackDeath-Osrs/route-planner/pull/6)).
+
 ## License
 
 Released under the BSD 2-Clause License. See [`LICENSE`](LICENSE). Created by BlackDeath_Osrs.
