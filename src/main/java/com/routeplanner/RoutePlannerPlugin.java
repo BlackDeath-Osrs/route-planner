@@ -252,7 +252,7 @@ public class RoutePlannerPlugin extends Plugin {
         bankFilterButton.reset();
         tileMenuHandler.shutDown();
         skillingNpcHighlighter.shutDown();
-        shortestPathBridge.reset();
+        shortestPathBridge.shutDown();
     }
 
     public void createRoute(String name) {
@@ -1333,7 +1333,7 @@ public class RoutePlannerPlugin extends Plugin {
                 SwingUtilities.invokeLater(panel::refresh);
             }
         }
-        if ("pathfinder".equals(event.getKey())) {
+        if ("pathfinder".equals(event.getKey()) || "shortestPathDraws".equals(event.getKey())) {
             pathfinderOverlay.clearPath();
         }
         if ("hudMatchInterface".equals(event.getKey()) && "true".equals(event.getNewValue())) {

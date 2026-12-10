@@ -86,6 +86,8 @@ public class PathfinderOverlay extends Overlay {
         lastTarget = null;
         cancelSearch();
         shortestPath.reset();
+        targetArea = null;   // pick the area's tile again from where the player is now
+        shortestPath.resend();
     }
 
     /** Stops the search thread; called when the plugin shuts down. */
@@ -337,12 +339,14 @@ public class PathfinderOverlay extends Overlay {
         if (tickCount % 2 != 0) return;
         // Shortest Path stopped answering: force a rebuild so the built-in pathfinder takes over.
         if (shortestPath.tick()) lastPlayer = null;
-        if (plugin.getActiveRoute() == null) return;
+        // Every way out below that doesn't hand the target to Shortest Path takes ours back off it.
+        if (plugin.getActiveRoute() == null) { shortestPath.release(); return; }
         RouteStep step = plugin.getActiveRoute().getActiveStep();
-        if (step == null) { return; }
+        if (step == null) { shortestPath.release(); return; }
         // If locationReached but the arrival-hold timer is still counting down,
         // keep the cached path alive so the line/tile linger for that many ticks.
         if (step.isLocationReached()) {
+            shortestPath.release();
             if (plugin.getArrivalHoldTicksRemaining() <= 0) {
                 cachedPath = new ArrayList<>();
             }
@@ -354,6 +358,7 @@ public class PathfinderOverlay extends Overlay {
         // and the built-in map has no instances, so walk the loaded scene to it instead.
         Predicate<String> houseObject = PortalNexus.houseObjectName(step);
         if (houseObject != null && client.getTopLevelWorldView().isInstance()) {
+            shortestPath.release();
             updateHousePath(houseObject);
             return;
         }
@@ -372,7 +377,7 @@ public class PathfinderOverlay extends Overlay {
         SpiritTrees.Tree tree = boarding || ring != null || renu != null ? null : spiritTreeToTake(step);
         WorldPoint treeTile = tree == null ? null : tree.tileNearest(Sailing.position(client));
         if (treeTile != null) target = treeTile;
-        if (target == null) { cachedPath = new ArrayList<>(); return; }
+        if (target == null) { shortestPath.release(); cachedPath = new ArrayList<>(); return; }
 
         WorldPoint player = Sailing.position(client);
         if (player == null) return;
@@ -403,6 +408,25 @@ public class PathfinderOverlay extends Overlay {
             activeTransition = new Transport(
                 step.getTransitionPoint(), step.getWorldPoint(), "Climb", 0);
         }
+
+        // Shortest Path drawing the route: it gets the target (like its own "Set Target") and finds,
+        // draws and updates the route itself, so Route Planner draws none. It can't route a boat
+        // yet, so sailing always uses the built-in search.
+        if (shortestPath.isHandingOff() && !sailing) {
+            cancelSearch();
+            cachedPath = new ArrayList<>();
+            lastTarget = null;   // switching back to the built-in pathfinder plans from scratch
+            lastPlayer = null;
+            // A step with an area: aim for a tile in it the player can stand on, since the step's own
+            // tile may be a tree or water that Shortest Path can't reach. activeTransition is set
+            // whenever the target is a ring, tree, dock or stairs on the way instead of the step.
+            TileArea area = activeTransition == null ? plugin.areaOf(step) : null;
+            if (area != null) target = areaTarget(area, player, target);
+            shortestPath.show(target);
+            return;
+        }
+        shortestPath.release();
+
         if (player.distanceTo(target) <= 3 || (sailing && Sailing.isWithin(client, target, 3))) {
             cachedPath = new ArrayList<>();
             return;
@@ -459,6 +483,32 @@ public class PathfinderOverlay extends Overlay {
                     startSearch(player, target, exactTargetMatch, sailing);
                 }
         }
+    }
+
+    /** The area last given to Shortest Path, and the tile in it picked as the target. */
+    private TileArea targetArea;
+    private WorldPoint targetAreaTile;
+
+    /**
+     * The walkable tile in {@code area} nearest the player, picked once per area so Shortest Path's
+     * target doesn't move (and its path restart) with every step the player takes. {@code fallback}
+     * when the collision map isn't loaded yet or no tile in the area can be stood on.
+     */
+    private WorldPoint areaTarget(TileArea area, WorldPoint player, WorldPoint fallback) {
+        if (area == targetArea) return targetAreaTile;
+        if (collisionMap == null || !collisionMap.isLoaded()) return fallback;
+        WorldPoint best = null;
+        long bestDist = Long.MAX_VALUE;
+        for (WorldPoint p : area.points()) {
+            if (!canLeave(p.getX(), p.getY(), p.getPlane())) continue;   // blocked: a tree, water, a wall
+            long dx = p.getX() - player.getX(), dy = p.getY() - player.getY();
+            long d = dx * dx + dy * dy;   // straight-line, so the pick sits square in front of the player
+            if (d < bestDist) { bestDist = d; best = p; }
+        }
+        targetArea = area;
+        targetAreaTile = best != null ? best : fallback;
+        if (config.recordTrace()) log.info("[RP-TRACE] SP AREA tile {} (step tile {})", targetAreaTile, fallback);
+        return targetAreaTile;
     }
 
     private void updateHousePath(Predicate<String> objectName) {

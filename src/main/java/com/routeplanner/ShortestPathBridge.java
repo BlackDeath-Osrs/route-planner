@@ -16,13 +16,22 @@ import java.util.regex.*;
  * (https://github.com/Skretzo/shortest-path/blob/master/docs/Cross-plugin-communication.md).
  *
  * Plugin Hub plugins can't share classes, so this talks to Shortest Path purely through
- * PluginMessage events: a "query" asks it to compute a path without drawing anything, and it
- * answers with a "result" carrying the same id. The answer may be posted from Shortest Path's
- * own pathfinding thread, so the handler only stashes it in a volatile field; everything else
- * here runs on the client thread via PathfinderOverlay.onGameTick.
+ * PluginMessage events. It works in one of two ways, picked by the "Shortest Path draws the
+ * route" setting:
  *
- * When Shortest Path isn't installed/enabled, or stops answering (e.g. an older version
- * without query support), isActive() goes false and the built-in A* is used instead.
+ * Querying (setting off): a "query" asks Shortest Path to compute a path without drawing anything,
+ * and it answers with a "result" carrying the same id, which Route Planner draws as its own path.
+ * When Shortest Path isn't installed/enabled, or stops answering (e.g. an older version without
+ * query support), isActive() goes false and the built-in A* is used instead.
+ *
+ * Hand-off (setting on): the step's destination is given to Shortest Path as its target (a "path"
+ * message, the same as its "Set Target" menu option), and Shortest Path finds, draws and keeps up
+ * to date the route there itself, with its own teleport, item and transport highlights. When the
+ * route no longer needs it the target is cleared again, but only if it is still the one Route
+ * Planner set: a "getTarget" asks first, so a target the user set by hand is kept.
+ *
+ * Shortest Path posts its answers with clientThread.invokeLater, so the handler runs on the client
+ * thread like everything else here (called from PathfinderOverlay.onGameTick).
  */
 @Slf4j
 @Singleton
@@ -54,16 +63,38 @@ public class ShortestPathBridge {
     private final RoutePlannerConfig config;
 
     private int nextId = 0;
+
+    // Querying
     private String pendingId;
     private WorldPoint pendingTarget;
     private int updatesWaiting;
     private int timeoutCooldown;
     private volatile Result latest;
 
-    /** True when the user picked Shortest Path and it's installed, enabled and answering. */
+    // Hand-off
+    /** The target Route Planner last gave Shortest Path, or null when it has none of ours. */
+    private WorldPoint shown;
+    /** Send the target again on the next show(), even if it hasn't changed. */
+    private boolean resend;
+    /** The getTarget asked before clearing, and the target it is meant to clear. */
+    private String releaseId;
+    private WorldPoint releasing;
+
+    /**
+     * True when the user picked Shortest Path to query, and it's installed, enabled and answering.
+     * False in hand-off mode: see {@link #isHandingOff()}.
+     */
     public boolean isActive() {
         return config.pathfinder() == PathfinderMode.SHORTEST_PATH
+            && !config.shortestPathDraws()
             && timeoutCooldown == 0
+            && isShortestPathEnabled();
+    }
+
+    /** True when the user picked Shortest Path to draw the route itself, and it's installed and enabled. */
+    public boolean isHandingOff() {
+        return config.pathfinder() == PathfinderMode.SHORTEST_PATH
+            && config.shortestPathDraws()
             && isShortestPathEnabled();
     }
 
@@ -76,6 +107,8 @@ public class ShortestPathBridge {
         }
         return false;
     }
+
+    // ------------------------------------------------------------------ querying
 
     /**
      * Advance timers once per pathfinder update. Returns true if a pending query just timed out,
@@ -152,10 +185,7 @@ public class ShortestPathBridge {
         return out;
     }
 
-    @Subscribe
-    public void onPluginMessage(PluginMessage message) {
-        if (!NAMESPACE.equals(message.getNamespace()) || !"result".equals(message.getName())) return;
-        Map<String, Object> data = message.getData();
+    private void onResult(Map<String, Object> data) {
         Object id = data.get("id");
         if (!(id instanceof String) || !((String) id).startsWith(ID_PREFIX)) return;
 
@@ -174,5 +204,83 @@ public class ShortestPathBridge {
                 data.get("closest"), PathfinderOverlay.describeJumps(path), data.get("transports"));
         }
         latest = new Result((String) id, path, reached, cancelled, jumps(data.get("transports")));
+    }
+
+    // ------------------------------------------------------------------ hand-off
+
+    /**
+     * Make {@code target} Shortest Path's target, starting from the player. A no-op while it
+     * already is, so Shortest Path keeps its own path (it recalculates as the player moves).
+     */
+    public void show(WorldPoint target) {
+        if (target.equals(shown) && !resend) return;
+        shown = target;
+        resend = false;
+        releaseId = null;   // a clear still waiting on its getTarget answer is no longer wanted
+        releasing = null;
+        Map<String, Object> data = new HashMap<>();
+        data.put("target", target);
+        if (config.recordTrace()) log.info("[RP-TRACE] SP TARGET {}", target);
+        eventBus.post(new PluginMessage(NAMESPACE, "path", data));
+    }
+
+    /** Send the current target again on the next update (the step's destination may have moved). */
+    public void resend() {
+        resend = true;
+    }
+
+    /**
+     * Take Route Planner's target off Shortest Path, if it set one. Shortest Path is asked for its
+     * current target first, and it's only cleared if that is still ours (see onCurrentTarget).
+     */
+    public void release() {
+        resend = false;
+        if (shown == null) return;
+        WorldPoint target = shown;
+        shown = null;
+        if (!isShortestPathEnabled()) return;   // a stopped Shortest Path has already dropped it
+        releasing = target;
+        releaseId = ID_PREFIX + (nextId++);
+        Map<String, Object> data = new HashMap<>();
+        data.put("id", releaseId);
+        eventBus.post(new PluginMessage(NAMESPACE, "getTarget", data));
+    }
+
+    /** On shut-down: clear our target straight away, since the getTarget answer would come too late. */
+    public void shutDown() {
+        reset();
+        if (shown != null && isShortestPathEnabled()) clear(shown);
+        shown = null;
+        resend = false;
+        releaseId = null;
+        releasing = null;
+    }
+
+    private void clear(WorldPoint target) {
+        if (config.recordTrace()) log.info("[RP-TRACE] SP CLEAR {}", target);
+        eventBus.post(new PluginMessage(NAMESPACE, "clear", new HashMap<>()));
+    }
+
+    private void onCurrentTarget(Map<String, Object> data) {
+        if (releaseId == null || !releaseId.equals(data.get("id"))) return;
+        WorldPoint target = releasing;
+        releaseId = null;
+        releasing = null;
+        // Still ours: Shortest Path shows a path to exactly the target we gave it
+        Object targets = data.get("target");
+        boolean ours = Boolean.TRUE.equals(data.get("set")) && targets instanceof List
+            && ((List<?>) targets).size() == 1 && target.equals(((List<?>) targets).get(0));
+        if (ours) {
+            clear(target);
+        } else if (config.recordTrace()) {
+            log.info("[RP-TRACE] SP KEEP target {} (not ours, or already gone)", targets);
+        }
+    }
+
+    @Subscribe
+    public void onPluginMessage(PluginMessage message) {
+        if (!NAMESPACE.equals(message.getNamespace()) || message.getData() == null) return;
+        if ("result".equals(message.getName())) onResult(message.getData());
+        else if ("currentTarget".equals(message.getName())) onCurrentTarget(message.getData());
     }
 }

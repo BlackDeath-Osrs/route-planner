@@ -122,6 +122,7 @@ Draw the way to your next destination as a line, as highlighted tiles, or both.
 - The path is clipped to the client's draw distance, or to a limit you set.
 - **Preview in game** draws a short demo path beside you so you can try your settings without an active route.
 - **Pathfinder**: use the built-in pathfinder, or the [Shortest Path](https://runelite.net/plugin-hub/show/shortest-path) plugin if you have it installed. If Shortest Path is off or doesn't answer, the built-in one is used.
+- **Shortest Path draws route**: with the Shortest Path pathfinder, hand each step to Shortest Path as its target (as if you'd used its "Set Target") and let it draw the route with its own settings and teleports, instead of Route Planner drawing Shortest Path's route itself. The target is cleared again when the step is done, unless you've set a different one yourself. While sailing, the built-in pathfinder is still used.
 
 ## Route Hub
 
