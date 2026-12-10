@@ -149,7 +149,21 @@ public class RouteOverlay extends Overlay {
         }
 
         highlightTeleportNetwork(graphics, activeStep);
+        highlightTeleportFirst(graphics);
         return null;
+    }
+
+    /** With Shortest Path drawing the route: the player's tile, labelled with the teleport to use first. */
+    private void highlightTeleportFirst(Graphics2D graphics) {
+        String label = plugin.getPathfinderOverlay().getTeleportFirst();
+        Player me = client.getLocalPlayer();
+        if (label == null || me == null) return;
+        int alpha = 120 + (int) (80 * Math.sin(System.currentTimeMillis() / 400.0));
+        Color pulse = ColorUtil.colorWithAlpha(config.npcHighlightColor(), Math.max(0, Math.min(255, alpha)));
+        highlightTile(graphics, me.getWorldLocation(), ColorUtil.colorWithAlpha(pulse, pulse.getAlpha() / 3));
+        LocalPoint lp = me.getLocalLocation();
+        net.runelite.api.Point text = lp == null ? null : Perspective.getCanvasTextLocation(client, graphics, lp, label, 0);
+        if (text != null) OverlayUtil.renderTextLocation(graphics, text, label, Color.WHITE);
     }
 
     /** How near the player a spirit tree or fairy ring has to be to light up. */

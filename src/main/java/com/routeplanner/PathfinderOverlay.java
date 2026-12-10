@@ -43,6 +43,10 @@ public class PathfinderOverlay extends Overlay {
 
     /** Returns the transition the player should climb/use next, or null if none. */
     public Transport getActiveTransition() { return activeTransition; }
+    /** With Shortest Path drawing the route: what to show on the player's tile while the step's
+     *  teleport hasn't been taken ("Teleport: Chronicle"), else null. */
+    private String teleportFirst;
+    public String getTeleportFirst() { return teleportFirst; }
 
     /** The transition currently committed to, persisted across ticks so the lookup can apply
      *  every tick, which is what caused visible flip-flopping between near-equal candidates. */
@@ -174,7 +178,8 @@ public class PathfinderOverlay extends Overlay {
             && at != null && otherFloor(at, step.getWorldPoint());
         // Likewise the gangplank set on the step, until the player is on the boat.
         boolean stepBoarding = step != null && isBoardingPending(step);
-        if (!stepStairs && !stepBoarding) {
+        // And the step's teleport, until it's been taken
+        if (!stepStairs && !stepBoarding && teleportFirst == null) {
             activeTransition = step == null || step.isLocationReached() ? null : firstFloorChange();
             if (config.recordTrace() && !sameTransition(lastLoggedTransition, activeTransition)) {
                 lastLoggedTransition = activeTransition;
@@ -236,6 +241,25 @@ public class PathfinderOverlay extends Overlay {
         if (player == null || dest == null) return null;
         if (!TeleportItems.isHouse(dest) && player.getPlane() == dest.getPlane() && player.distanceTo2D(dest) <= 25) return null;
         return SpiritTrees.nearest(player, plugin.getPlantedSpiritTrees().grown());
+    }
+
+    /**
+     * Whether the step's teleport (an item, spell or house teleport) hasn't been taken yet: the player
+     * isn't near where it lands, or for the house, isn't in an instance.
+     */
+    private boolean teleportPending(RouteStep step, WorldPoint player) {
+        WorldPoint dest = step.getTeleportDestination();
+        if (dest == null) return false;
+        if (TeleportItems.isHouse(dest)) return !client.getTopLevelWorldView().isInstance();
+        return player.getPlane() != dest.getPlane() || player.distanceTo2D(dest) > 25;
+    }
+
+    /** The step's teleport as the player knows it: the item, spell or destination. */
+    private static String teleportName(RouteStep step) {
+        for (String name : new String[]{step.getTeleportItem(), step.getTeleportSpell(), step.getTeleportNexus()}) {
+            if (name != null && !name.trim().isEmpty()) return name.trim();
+        }
+        return "the step's teleport";
     }
 
     /** For a Renu quetzal step not yet flown: the nearest landing site where Renu waits, or null. */
@@ -337,6 +361,7 @@ public class PathfinderOverlay extends Overlay {
     private void updatePath() {
         tickCount++;
         if (tickCount % 2 != 0) return;
+        teleportFirst = null;
         // Shortest Path stopped answering: force a rebuild so the built-in pathfinder takes over.
         if (shortestPath.tick()) lastPlayer = null;
         // Every way out below that doesn't hand the target to Shortest Path takes ours back off it.
@@ -417,6 +442,14 @@ public class PathfinderOverlay extends Overlay {
             cachedPath = new ArrayList<>();
             lastTarget = null;   // switching back to the built-in pathfinder plans from scratch
             lastPlayer = null;
+            // The step's own teleport comes first, as Shortest Path would pick its own instead: the
+            // player's tile says which to use, and Shortest Path gets the target once they've landed.
+            if (!boarding && ring == null && renu == null && treeTile == null && teleportPending(step, player)) {
+                shortestPath.release();
+                teleportFirst = "Teleport: " + teleportName(step);
+                activeTransition = new Transport(player, step.getTeleportDestination(), teleportFirst, -1, true);
+                return;
+            }
             // A step with an area: aim for a tile in it the player can stand on, since the step's own
             // tile may be a tree or water that Shortest Path can't reach. activeTransition is set
             // whenever the target is a ring, tree, dock or stairs on the way instead of the step.

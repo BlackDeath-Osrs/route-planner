@@ -10,10 +10,11 @@ import net.runelite.client.util.Text;
 import net.runelite.client.ui.overlay.*;
 import javax.inject.*;
 import java.awt.*;
+import java.awt.geom.Ellipse2D;
 
 /**
- * In the fairy ring interface, for a fairy ring step: lights the button that turns the next dial
- * towards the step's code, then the Teleport button once all three show it.
+ * In the fairy ring interface, for a fairy ring step: lights the code's travel log entry and circles
+ * the code's letters on the dials still to turn, then the Teleport button once all three show it.
  */
 @Singleton
 public class FairyRingOverlay extends Overlay {
@@ -48,12 +49,21 @@ public class FairyRingOverlay extends Overlay {
             highlight(graphics, confirm);
             return null;
         }
-        // A code already in the travel log sets all three dials with one click
-        if (highlightLogEntry(graphics, code)) return null;
+        // A code already in the travel log sets all three dials with one click; the code's letters
+        // light up too, for turning the dials by hand
+        highlightLogEntry(graphics, code);
+        String want = FairyRings.normalize(code);
+        boolean lit = false;
+        for (int dial = 0; want != null && want.length() == 3 && dial < 3; dial++) {
+            int turns = FairyRings.turns(client, dial, code);
+            if (turns == 0) continue;   // this dial already shows its letter
+            lit |= highlightLetter(graphics, want.charAt(dial), turns);
+        }
+        if (lit) return null;
+        // The letters aren't on screen: the button that turns the next dial instead
         for (int dial = 0; dial < 3; dial++) {
             int turns = FairyRings.turns(client, dial, code);
             if (turns == 0) continue;
-            // One dial at a time, left to right, so there's only ever one thing to click
             highlight(graphics, client.getWidget(DIAL_BUTTONS[dial][turns > 0 ? 0 : 1]));
             return null;
         }
@@ -107,6 +117,44 @@ public class FairyRingOverlay extends Overlay {
             return true;
         }
         return false;
+    }
+
+    /** Each dial's letters, in the order of the letter widgets: A-D, I-L, P-S. */
+    private static final String LETTERS = "ABCDIJKLPQRS";
+    private static final int[] LETTER_WIDGETS = {
+        InterfaceID.Fairyrings.A, InterfaceID.Fairyrings.B, InterfaceID.Fairyrings.C, InterfaceID.Fairyrings.D,
+        InterfaceID.Fairyrings.I, InterfaceID.Fairyrings.J, InterfaceID.Fairyrings.K, InterfaceID.Fairyrings.L,
+        InterfaceID.Fairyrings.P, InterfaceID.Fairyrings.Q, InterfaceID.Fairyrings.R, InterfaceID.Fairyrings.S};
+
+    /** How far a mushroom sits from its wheel's centre, and how wide it is, in letter-widget widths. */
+    private static final double MUSHROOM_OFFSET = 1.5;
+    private static final double MUSHROOM_SIZE = 1.85;
+
+    /**
+     * Circles the mushroom showing {@code letter}, {@code turns} places round from the bottom (the
+     * letter dialled now, in the order the dial turns): 1 is the right one, 2 the top, -1 the left. The letter widgets all sit
+     * at their wheel's centre and the wheel turns as a model, so the mushroom is placed from that.
+     * False when the wheel isn't on screen.
+     */
+    private boolean highlightLetter(Graphics2D graphics, char letter, int turns) {
+        int i = LETTERS.indexOf(letter);
+        Rectangle hub = i < 0 ? null : bounds(client.getWidget(LETTER_WIDGETS[i]));
+        if (hub == null) return false;
+        double unit = hub.width;
+        double cx = hub.getCenterX(), cy = hub.getCenterY();
+        if (turns == 1) cx += MUSHROOM_OFFSET * unit;
+        else if (turns == 2) cy -= MUSHROOM_OFFSET * unit;
+        else cx -= MUSHROOM_OFFSET * unit;
+        double d = MUSHROOM_SIZE * unit;
+        HighlightColors.paint(graphics, new Ellipse2D.Double(cx - d / 2, cy - d / 2, d, d),
+            plugin.getConfig().npcHighlightColor());
+        return true;
+    }
+
+    private static Rectangle bounds(Widget w) {
+        if (w == null || w.isHidden()) return null;
+        Rectangle b = w.getBounds();
+        return b == null || b.width <= 0 || b.height <= 0 ? null : b;
     }
 
     private void highlight(Graphics2D graphics, Widget w) {

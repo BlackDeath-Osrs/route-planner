@@ -325,7 +325,7 @@ public interface RoutePlannerConfig extends Config {
         position = 2,
         section = sailingSection
     )
-    default WreckAlert wreckAlert() { return WreckAlert.SYSTEM; }
+    default WreckAlert wreckAlert() { return WreckAlert.RUNELITE; }
 
     @ConfigItem(
         keyName = "pathDisplayMode",
