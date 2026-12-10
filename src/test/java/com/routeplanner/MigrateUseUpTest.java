@@ -56,4 +56,66 @@ public class MigrateUseUpTest {
         tele.migrateFarmPatch();
         assertEquals(0, tele.getFarmPatchId());
     }
+
+    @Test
+    public void recordedTravelCompletesOnArrival() {
+        RouteStep travel = new RouteStep("Travel to Champions' Guild", StepType.LOCATION, null, -1);
+        travel.setNoteText("Recorded travel (last action: Teleport Chronicle). Edit to describe how to get here.");
+        travel.migrateRecordedTravel();
+        org.junit.Assert.assertTrue(travel.isNoteAutoComplete());
+
+        RouteStep own = new RouteStep("Varrock", StepType.LOCATION, null, -1);
+        own.setNoteText("Wait here for the others.");
+        own.migrateRecordedTravel();
+        org.junit.Assert.assertFalse(own.isNoteAutoComplete());
+    }
+
+    @Test
+    public void notingStepsDropPatchAndFarmingGoals() {
+        RouteStep note = step("Note Limpwurt root with the Tool Leprechaun", "Limpwurt root", "Tool Leprechaun", ItemMode.USE_UP);
+        note.setFarmPatchId(7849);
+        note.setFarmReplant(true);
+        note.setSkillingSkill("FARMING");
+        note.setSkillingGoalType(com.routeplanner.model.SkillGoalType.XP_GAIN);
+        note.setSkillingGoalValue(1);
+        note.migrateChoreGoals();
+        org.junit.Assert.assertFalse(note.hasFarmPatch());
+        org.junit.Assert.assertFalse(note.isFarmReplant());
+        org.junit.Assert.assertFalse(note.hasSkillGoal());
+        assertEquals("Limpwurt root", note.getItemList());
+
+        RouteStep patch = step("Harvest and replant the flower patch", null, null, ItemMode.BANK);
+        patch.setFarmPatchId(7849);
+        patch.migrateChoreGoals();
+        assertEquals(7849, patch.getFarmPatchId());
+    }
+
+    @Test
+    public void onlyChoresRightAfterADeadPatchAreSkipped() {
+        RouteStep herb = step("Harvest and replant the herb patch", null, null, ItemMode.BANK);
+        herb.setFarmPatchId(8150);
+        RouteStep clean = step("Clean the grimy herbs", "Grimy *", null, ItemMode.USE_UP);
+        RouteStep note = step("Note the herbs with the Tool Leprechaun", "Any herb", "Tool Leprechaun", ItemMode.USE_UP);
+        RouteStep other = step("Use up the planks", "Plank", null, ItemMode.USE_UP);
+        RouteStep flower = step("Harvest and replant the flower patch", null, null, ItemMode.BANK);
+        flower.setFarmPatchId(7847);
+        RouteStep roots = step("Note Limpwurt root with the Tool Leprechaun", "Limpwurt root", "Tool Leprechaun", ItemMode.USE_UP);
+        com.routeplanner.model.RouteSection section = new com.routeplanner.model.RouteSection("s", "Falador");
+        section.getSteps().addAll(java.util.Arrays.asList(herb, clean, note, other, flower, roots));
+        com.routeplanner.model.Route route = new com.routeplanner.model.Route("Farm run");
+        route.getSections().clear();
+        route.getSections().add(section);
+
+        herb.setFarmDead(true);
+        org.junit.Assert.assertFalse(route.isChoreOfDeadPatch(clean)); // not replanted yet
+        herb.setCompleted(true);
+        flower.setCompleted(true);
+        org.junit.Assert.assertTrue(route.isChoreOfDeadPatch(clean));
+        org.junit.Assert.assertTrue(route.isChoreOfDeadPatch(note));
+        org.junit.Assert.assertFalse(route.isChoreOfDeadPatch(other));
+        org.junit.Assert.assertFalse(route.isChoreOfDeadPatch(roots));
+
+        herb.resetProgress();
+        org.junit.Assert.assertFalse(route.isChoreOfDeadPatch(clean));
+    }
 }

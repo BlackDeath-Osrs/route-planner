@@ -144,6 +144,7 @@ public class RouteStep {
     private int farmPatchId;
     private boolean farmReplant;
     private transient boolean farmDone;
+    private transient boolean farmDead; // the crop was found dead, so the patch gave nothing
 
     public boolean hasFarmPatch() {
         return farmPatchId != 0;
@@ -217,6 +218,7 @@ public class RouteStep {
         npcKillProgress = 0;
         skillingProgress = 0;
         farmDone = false;
+        farmDead = false;
         if (skillingGoalType == SkillGoalType.XP_GAIN) skillingStartXp = 0; // re-captured on the next StatChanged
     }
 
@@ -264,6 +266,17 @@ public class RouteStep {
         return questName != null && !questName.trim().isEmpty();
     }
 
+    /** A step that has the Tool Leprechaun turn items into notes. */
+    public boolean isNotingStep() {
+        return itemMode == ItemMode.USE_UP && npcHighlight != null && "Tool Leprechaun".equalsIgnoreCase(npcHighlight.trim());
+    }
+
+    /** A step that deals with what a patch gave: cleaning the grimy herbs, or noting the harvest. */
+    public boolean isHarvestChore() {
+        return isNotingStep()
+            || (itemMode == ItemMode.USE_UP && itemList != null && itemList.trim().equalsIgnoreCase("Grimy *"));
+    }
+
     /**
      * Leprechaun-noting and herb-cleaning steps recorded before "use up" existed were saved as
      * plain item steps, so they completed as soon as the items were carried. Turn them into
@@ -275,6 +288,25 @@ public class RouteStep {
         boolean noting = "Tool Leprechaun".equalsIgnoreCase(npcHighlight) && name.startsWith("Note ");
         boolean cleaning = name.startsWith("Clean the grimy herbs") && itemList.trim().equalsIgnoreCase("Grimy *");
         if (noting || cleaning) itemMode = ItemMode.USE_UP;
+    }
+
+    /**
+     * Noting and cleaning give no Farming XP and plant nothing, so a patch or Farming goal on such a
+     * step could never be met. Drop them: working the patch is a step of its own.
+     */
+    public void migrateChoreGoals() {
+        if (itemMode != ItemMode.USE_UP || name == null) return;
+        boolean noting = "Tool Leprechaun".equalsIgnoreCase(npcHighlight) && name.startsWith("Note ");
+        if (!noting && !name.startsWith("Clean the grimy herbs")) return;
+        farmPatchId = 0;
+        farmReplant = false;
+        if ("FARMING".equalsIgnoreCase(skillingSkill)) {
+            skillingSkill = null;
+            skillingGoalType = null;
+            skillingGoalValue = 0;
+            skillingStartXp = 0;
+            skillingProgress = 0;
+        }
     }
 
     /** "Harvest and replant the herb patch at ...", "Tend the bush patch": what older recordings named patch steps. */
@@ -291,6 +323,14 @@ public class RouteStep {
         if (!OLD_PATCH_STEP.matcher(name).matches()) return;
         farmPatchId = -1;
         if (name.startsWith("Harvest and replant")) farmReplant = true;
+    }
+
+    /** How the note starts on a step recorded from travel the recorder couldn't identify. */
+    public static final String RECORDED_TRAVEL_NOTE = "Recorded travel (last action: ";
+
+    /** Recorded travel is done on arrival: its note only says how the player got there. */
+    public void migrateRecordedTravel() {
+        if (noteText != null && noteText.startsWith(RECORDED_TRAVEL_NOTE)) noteAutoComplete = true;
     }
 
     public boolean hasNote() {

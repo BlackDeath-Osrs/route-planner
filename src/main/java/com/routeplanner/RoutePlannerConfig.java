@@ -312,17 +312,7 @@ public interface RoutePlannerConfig extends Config {
         position = 2,
         section = sailingSection
     )
-    default WreckAlert wreckAlert() { return WreckAlert.BOSUNS_CALL; }
-
-    @Range(min = 0, max = 100)
-    @ConfigItem(
-        keyName = "wreckAlertVolume",
-        name = "Alert Volume",
-        description = "",
-        position = 3,
-        section = sailingSection
-    )
-    default int wreckAlertVolume() { return 70; }
+    default WreckAlert wreckAlert() { return WreckAlert.SYSTEM; }
 
     @ConfigItem(
         keyName = "pathDisplayMode",

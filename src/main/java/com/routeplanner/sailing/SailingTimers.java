@@ -8,7 +8,6 @@ import net.runelite.api.coords.*;
 import net.runelite.api.events.*;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.client.Notifier;
-import net.runelite.client.audio.AudioPlayer;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.util.Text;
 import javax.inject.*;
@@ -62,7 +61,6 @@ public class SailingTimers {
 
     /** The wrecks being salvaged (in hook reach since a hook went down or salvage came in), by their tile. */
     private final Set<WorldPoint> wrecks = new LinkedHashSet<>();
-    private final AudioPlayer audioPlayer;
     private final Notifier notifier;
 
     private WorldPoint boatLast;
@@ -100,17 +98,6 @@ public class SailingTimers {
     /** Every wreck being salvaged has sunk: the alert picked in the config. */
     private void wrecksSunkAlert() {
         switch (config.wreckAlert()) {
-            case BOSUNS_CALL:
-                int volume = config.wreckAlertVolume();
-                if (volume <= 0) break;
-                try {
-                    // The volume setting as gain in decibels: 100 plays the sound as made, 50 about half as loud
-                    float gainDb = (float) (20 * Math.log10(Math.min(100, volume) / 100.0));
-                    audioPlayer.play(SailingTimers.class, "/com/routeplanner/sailing/bosun-call.wav", gainDb);
-                } catch (Exception e) {
-                    Toolkit.getDefaultToolkit().beep();   // no sound device for it: at least a beep
-                }
-                break;
             case SYSTEM:
                 Toolkit.getDefaultToolkit().beep();
                 break;

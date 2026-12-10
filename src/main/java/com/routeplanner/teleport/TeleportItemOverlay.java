@@ -38,6 +38,18 @@ public class TeleportItemOverlay extends Overlay {
         WORN_SLOT_WIDGETS[13] = InterfaceID.Wornitems.SLOT13;  // ammo
     }
 
+    /** The item worn in an equipment tab slot, by the slot's widget id; -1 if it isn't a slot or is empty. */
+    public static int wornItemId(Client client, int slotWidgetId) {
+        ItemContainer worn = client.getItemContainer(InventoryID.WORN);
+        if (worn == null || slotWidgetId <= 0) return -1;
+        for (int slot = 0; slot < WORN_SLOT_WIDGETS.length; slot++) {
+            if (WORN_SLOT_WIDGETS[slot] != slotWidgetId) continue;
+            Item item = worn.getItem(slot);
+            return item != null ? item.getId() : -1;
+        }
+        return -1;
+    }
+
     private final Client client;
     private final RoutePlannerPlugin plugin;
 

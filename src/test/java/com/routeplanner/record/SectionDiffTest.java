@@ -155,4 +155,22 @@ public class SectionDiffTest {
         assertSame(winch, rows.get(1).recorded);
         assertSame(finish, rows.get(2).step);
     }
+
+    @Test
+    public void notingStepDoesNotTakeThePatchBesideIt() {
+        RouteStep note = new RouteStep("Note Limpwurt root with the Tool Leprechaun", StepType.LOCATION, new WorldPoint(2671, 3376, 0), -1);
+        note.setItemMode(ItemMode.USE_UP);
+        note.setItemList("Limpwurt root");
+        note.setNpcHighlight("Tool Leprechaun");
+        RouteStep recPatch = new RouteStep("Harvest and replant the flower patch", StepType.LOCATION, new WorldPoint(2670, 3375, 0), -1);
+        recPatch.setFarmPatchId(7849);
+        recPatch.setFarmReplant(true);
+
+        Map<RouteStep, Integer> ticked = new HashMap<>();
+        ticked.put(note, 1);
+        List<SectionDiff.Row> rows = SectionDiff.compare(Collections.singletonList(note), Collections.singletonList(recPatch),
+            ticked, Collections.emptySet());
+        assertEquals(2, rows.size());
+        assertTrue(rows.stream().allMatch(r -> r.changes.isEmpty()));
+    }
 }

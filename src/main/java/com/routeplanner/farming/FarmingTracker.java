@@ -45,10 +45,9 @@ public class FarmingTracker {
         // A dead patch gives no XP for clearing, so clearing it counts as tending it: the step is
         // done once the patch is empty (a replant step after it then has the seed planted)
         RouteStep step = activeFarmStep();
-        if (step != null && !step.isFarmReplant() && e.getId() == step.getFarmPatchId()
-            && "Clear".equalsIgnoreCase(e.getMenuOption()) && isDead(e.getId())) {
-            tendedStep = step;
-        }
+        if (step == null || e.getId() != step.getFarmPatchId() || !isDead(e.getId())) return;
+        step.setFarmDead(true); // nothing to clean or note after it
+        if (!step.isFarmReplant() && "Clear".equalsIgnoreCase(e.getMenuOption())) tendedStep = step;
     }
 
     /** Whether the patch, as it looks now, holds a dead crop ("Dead herbs", "Dead tree", ...). */

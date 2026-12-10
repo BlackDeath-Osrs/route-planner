@@ -109,6 +109,8 @@ public final class SectionDiff {
     static int similarity(RouteStep a, RouteStep b, Integer tickedAtCount, int recordedIndex) {
         // Ticked off well before this step was recorded, so it's a different step
         if (tickedAtCount != null && recordedIndex > tickedAtCount + 2) return 0;
+        // Noting or cleaning a harvest happens right by the patch, but isn't working the patch
+        if ((isUseUp(a) && !isUseUp(b) && worksPatch(b)) || (isUseUp(b) && !isUseUp(a) && worksPatch(a))) return 0;
         ProgressCheck pa = a.progress(), pb = b.progress();
         boolean sameVar = pa != null && pb != null && pa.kind == pb.kind && pa.id == pb.id && pa.bit == pb.bit;
         // Different stages of the same quest are different steps
@@ -136,6 +138,14 @@ public final class SectionDiff {
         // The route ticked this step off just as this step was recorded (or just before/after)
         if (tickedAtCount != null && recordedIndex >= tickedAtCount - 2 && recordedIndex <= tickedAtCount) s += 2;
         return s;
+    }
+
+    private static boolean isUseUp(RouteStep s) {
+        return s.getItemMode() == ItemMode.USE_UP;
+    }
+
+    private static boolean worksPatch(RouteStep s) {
+        return s.hasFarmPatch() || (s.hasSkillGoal() && "FARMING".equalsIgnoreCase(s.getSkillingSkill()));
     }
 
     // ------------------------------------------------------------------ fields
@@ -223,7 +233,10 @@ public final class SectionDiff {
             });
         }
         if (rec.hasNote() && !step.hasNote()) {
-            add(out, "Note", null, rec.getNoteText(), (s, r) -> s.setNoteText(r.getNoteText()));
+            add(out, "Note", null, rec.getNoteText(), (s, r) -> {
+                s.setNoteText(r.getNoteText());
+                s.setNoteAutoComplete(r.isNoteAutoComplete());
+            });
         }
         return out;
     }

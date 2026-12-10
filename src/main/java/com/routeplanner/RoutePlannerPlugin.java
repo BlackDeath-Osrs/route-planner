@@ -133,6 +133,9 @@ public class RoutePlannerPlugin extends Plugin {
     private RouteStep depositStep = null;
     private int depositOpenTick = -1;
     private static final int DEPOSIT_CHECK_TICKS = 5; // ~3 seconds after the bank opens
+    /** When the Tool Leprechaun last noted something, and how long that counts for a noting step. */
+    private int notedTick = -1000;
+    private static final int NOTED_WINDOW_TICKS = 2;
 
     /** The roots of the chat-box dialogues: options, NPC and player chat, message boxes, level-ups. */
     private static final int[] DIALOGUE_ROOTS = {
@@ -1045,10 +1048,23 @@ public class RoutePlannerPlugin extends Plugin {
             if (step.getItemMode() == ItemMode.SELL && !bankItemManager.hasSoldAll(step.getItemList())) {
                 step.setSellArmed(true);
             }
-            // USE_UP too: with none ever carried (a dead patch gave nothing) it waits to be ticked off,
-            // rather than passing before the harvest even happened
+            // Nothing to clean or note after a dead crop, unless some is carried from another patch
+            if (step != activeRoute.getTestStep() && activeRoute.isChoreOfDeadPatch(step)
+                    && bankItemManager.hasNoneUnnoted(step.getItemList())) {
+                completeStep(step);
+                return;
+            }
+            // USE_UP too: with none ever carried it waits to be ticked off, rather than passing
+            // before the harvest even happened
             if (step.getItemMode() == ItemMode.USE_UP && !bankItemManager.hasNoneUnnoted(step.getItemList())) {
                 step.setSellArmed(true);
+            }
+            // The leprechaun's message counts by itself: items noted the tick after they were cleaned
+            // are never seen unnoted, and any spot next to the leprechaun will do
+            int sinceNoted = client.getTickCount() - notedTick;
+            if (step.isNotingStep() && sinceNoted >= 0 && sinceNoted <= NOTED_WINDOW_TICKS) {
+                step.setSellArmed(true);
+                step.setLocationReached(true);
             }
             done = itemsSatisfied(step);
         }
@@ -1114,8 +1130,8 @@ public class RoutePlannerPlugin extends Plugin {
      *  tile of its own, or a tile at the landing spot. A tile somewhere else still has to be
      *  walked to after landing (e.g. teleport to Varrock, then go to the east bank). */
     private void checkTeleportArrival(RouteStep step) {
-        if (step.getTeleportDestination() == null || step.hasSkillGoal() || step.hasItems() || step.hasNote()
-                || client.getLocalPlayer() == null) return;
+        if (step.getTeleportDestination() == null || step.hasSkillGoal() || step.hasItems()
+                || (step.hasNote() && !step.isNoteAutoComplete()) || client.getLocalPlayer() == null) return;
         WorldPoint dest = step.getTeleportDestination();
         WorldPoint goal = step.getWorldPoint();
         boolean house = TeleportItems.isHouse(dest);
@@ -1127,7 +1143,7 @@ public class RoutePlannerPlugin extends Plugin {
             ? client.getTopLevelWorldView().isInstance() // the house has no fixed tile
             : playerPos.getPlane() == dest.getPlane() && playerPos.distanceTo2D(dest) <= 25;
         if (landed) {
-            if (goal != null) step.setLocationReached(true);
+            step.setLocationReached(true);
             // Through the full check: chat options or a quest on the step still count.
             tryCompleteStep(step);
         }
@@ -1284,9 +1300,14 @@ public class RoutePlannerPlugin extends Plugin {
         if (!step.isCompleted()) saveRoutes();
     }
 
-    /** Trawling catches (Sailing) count toward the active step's catch goal. */
+    /** The Tool Leprechaun noting items, and trawling catches (Sailing) for the active step's catch goal. */
     @Subscribe
     public void onChatMessage(ChatMessage event) {
+        if (event.getType() == ChatMessageType.MESBOX
+                && Text.removeTags(event.getMessage()).startsWith("The leprechaun exchanges your items")) {
+            notedTick = client.getTickCount();
+            return;
+        }
         if (event.getType() != ChatMessageType.GAMEMESSAGE && event.getType() != ChatMessageType.SPAM) return;
         if (activeRoute == null) return;
         RouteStep step = activeRoute.getActiveStep();

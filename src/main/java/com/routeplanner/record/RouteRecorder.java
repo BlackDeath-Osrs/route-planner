@@ -117,13 +117,14 @@ public class RouteRecorder {
         final int sceneX;
         final int sceneY;
 
-        Click(int tick, MenuOptionClicked e) {
-            this.tick = tick;
+        Click(Client client, MenuOptionClicked e) {
+            this.tick = client.getTickCount();
             this.action = e.getMenuAction();
             this.option = Text.removeTags(e.getMenuOption());
             this.target = Text.removeTags(e.getMenuTarget());
             this.id = e.getId();
-            this.itemId = e.getItemId();
+            // Clicks in the equipment tab don't carry the item's id
+            this.itemId = e.getItemId() > 0 ? e.getItemId() : TeleportItemOverlay.wornItemId(client, e.getParam1());
             this.sceneX = e.getParam0();
             this.sceneY = e.getParam1();
         }
@@ -272,7 +273,7 @@ public class RouteRecorder {
 
     @Subscribe
     public void onMenuOptionClicked(MenuOptionClicked e) {
-        Click click = new Click(client.getTickCount(), e);
+        Click click = new Click(client, e);
         lastClick = click;
         // "Board", "Board-previous"... on the gangplank
         if (click.isObject() && click.option.toLowerCase().startsWith("board")) lastBoardClick = click;
@@ -663,7 +664,8 @@ public class RouteRecorder {
         // note of what caused it, so nothing is silently dropped.
         RouteStep step = newLocationStep(to, LocationNames.nameOf(to) != null ? "Travel to " + LocationNames.nameOf(to) : "Travel here");
         String cause = lastClick != null ? lastClick.describe() : "unknown";
-        step.setNoteText("Recorded travel (last action: " + cause + "). Edit to describe how to get here.");
+        step.setNoteText(RouteStep.RECORDED_TRAVEL_NOTE + cause + "). Edit to describe how to get here.");
+        step.setNoteAutoComplete(true);
         addDraft(step, to);
     }
 

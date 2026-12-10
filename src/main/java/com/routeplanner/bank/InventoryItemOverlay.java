@@ -1,9 +1,11 @@
 package com.routeplanner.bank;
 
 import com.routeplanner.RoutePlannerPlugin;
+import com.routeplanner.model.ItemMode;
 import com.routeplanner.model.RouteStep;
 import com.routeplanner.util.HighlightColors;
 import net.runelite.api.Client;
+import net.runelite.api.ItemComposition;
 import net.runelite.api.gameval.InterfaceID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.game.ItemManager;
@@ -49,13 +51,18 @@ public class InventoryItemOverlay extends Overlay {
             if (!entry.trim().isEmpty()) wanted.add(bankItemManager.parseItemName(entry));
         }
 
+        // Noted items are already dealt with on a "use up" step (noting them is often the point)
+        boolean unnotedOnly = step.getItemMode() == ItemMode.USE_UP && step.hasItems();
+
         Widget inv = client.getWidget(InterfaceID.Inventory.ITEMS);
         if (inv == null || inv.isHidden()) return null;
         Widget[] slots = inv.getDynamicChildren();
         if (slots == null) return null;
         for (Widget slot : slots) {
             if (slot == null || slot.isHidden() || slot.getItemId() <= 0) continue;
-            String name = itemManager.getItemComposition(slot.getItemId()).getName();
+            ItemComposition comp = itemManager.getItemComposition(slot.getItemId());
+            if (unnotedOnly && comp.getNote() != -1) continue;
+            String name = comp.getName();
             for (String want : wanted) {
                 if (BankItemManager.nameMatches(want, name)) {
                     highlight(graphics, slot.getBounds());

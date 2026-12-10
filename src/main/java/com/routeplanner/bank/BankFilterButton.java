@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.*;
 import net.runelite.api.events.*;
 import net.runelite.api.gameval.InterfaceID;
+import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.*;
 import net.runelite.client.eventbus.Subscribe;
 import net.runelite.client.game.ItemManager;
@@ -40,12 +41,6 @@ public class BankFilterButton {
     private static final int QUEST_HELPER_X = 408;
     private static final int Y = 5;
 
-    // The bank grid (same spacing as the game's own layout)
-    private static final int COLUMNS = 8;
-    private static final int ITEM_SPACING_X = 48;
-    private static final int ITEM_SPACING_Y = 36;
-    private static final int ITEM_ROW_START = 51;
-
     @Inject private Client client;
     @Inject private RoutePlannerPlugin plugin;
     @Inject private BankItemManager bankItemManager;
@@ -58,9 +53,8 @@ public class BankFilterButton {
     private Widget icon;
     private boolean iconRegistered;
     private BufferedImage iconSource; // the plugin icon the sprite was made from
-    /** Each grid widget's x, y and hidden flag before we filtered, to put back exactly. */
-    private final Map<Integer, int[]> saved = new HashMap<>();
-    private String savedTitle;
+    /** The filtered step's item-list names, without quantities; read again each time the bank is built. */
+    private final Set<String> wantedNames = new HashSet<>();
 
     @Subscribe
     public void onWidgetLoaded(WidgetLoaded event) {
@@ -85,10 +79,51 @@ public class BankFilterButton {
     @Subscribe
     public void onScriptPostFired(ScriptPostFired event) {
         if (event.getScriptId() != ScriptID.BANKMAIN_BUILD) return;
-        saved.clear(); // the bank just laid itself out again; that's the new state to come back to
-        savedTitle = null;
         createTab();
-        if (filterActive) applyItemFilter();
+        if (filterActive && filteredStep != null) {
+            Widget title = client.getWidget(InterfaceID.Bankmain.TITLE);
+            if (title != null) title.setText("Route: " + filteredStep.getName());
+        }
+    }
+
+    /**
+     * Filters the bank while the game builds it, so every slot is checked whichever tab it's in or
+     * however far down it is. Runs after Bank Tags and Quest Helper, which answer the same callbacks.
+     */
+    @Subscribe(priority = -1)
+    public void onScriptCallbackEvent(ScriptCallbackEvent event) {
+        if (!filterActive) return;
+        int[] stack = client.getIntStack();
+        int size = client.getIntStackSize();
+        switch (event.getEventName()) {
+            case "getSearchingTagTab": // keeps the server from switching back to a real tab
+                stack[size - 1] = 1;
+                break;
+            case "bankBuildTab": // one continuous grid, without tab separators
+                readWantedNames();
+                stack[size - 1] = 1;
+                break;
+            case "bankSearchFilter": // item id on top, whether to show it below
+                stack[size - 2] = isWanted(stack[size - 1]) ? 1 : 0;
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void readWantedNames() {
+        wantedNames.clear();
+        filteredStep = stepWithItems();
+        if (filteredStep == null) return;
+        for (List<String> group : bankItemManager.parseItemList(filteredStep.getItemList())) {
+            for (String alt : group) wantedNames.add(bankItemManager.parseItemName(alt));
+        }
+    }
+
+    private boolean isWanted(int itemId) {
+        if (itemId <= 0) return false;
+        String name = itemManager.getItemComposition(itemId).getName();
+        return wantedNames.stream().anyMatch(wanted -> BankItemManager.nameMatches(wanted, name));
     }
 
     /** The step changed while the bank is open: show or hide the tab, and drop a stale filter. */
@@ -103,7 +138,7 @@ public class BankFilterButton {
         }
         if (filterActive && step != filteredStep) {
             if (step == null) turnOff(true);
-            else applyItemFilter();
+            else showFiltered();
         }
     }
 
@@ -225,7 +260,7 @@ public class BankFilterButton {
         } else {
             filterActive = true;
             refreshSprites();
-            applyItemFilter();
+            showFiltered();
         }
     }
 
@@ -234,92 +269,21 @@ public class BankFilterButton {
         filterActive = false;
         filteredStep = null;
         refreshSprites();
-        restore();
         if (resetBank) bankSearch.reset(true);
     }
 
-    /** Put every grid item and the title back the way the bank had them. */
-    private void restore() {
+    /** Rebuild the bank from the top with the filter on, leaving any real tab or the potion store. */
+    private void showFiltered() {
+        client.setVarbit(VarbitID.BANK_CURRENTTAB, 0);
         Widget itemContainer = client.getWidget(InterfaceID.Bankmain.ITEMS);
-        if (itemContainer != null && !saved.isEmpty()) {
-            Widget[] items = itemContainer.getDynamicChildren();
-            if (items != null) {
-                for (Widget item : items) {
-                    if (item == null) continue;
-                    int[] s = saved.get(item.getIndex());
-                    if (s == null) continue;
-                    item.setOriginalX(s[0]);
-                    item.setOriginalY(s[1]);
-                    item.setHidden(s[2] == 1);
-                    item.revalidate();
-                }
-            }
-            itemContainer.revalidateScroll();
-        }
-        Widget title = client.getWidget(InterfaceID.Bankmain.TITLE);
-        if (title != null && savedTitle != null) title.setText(savedTitle);
-        saved.clear();
-        savedTitle = null;
-    }
-
-    private void applyItemFilter() {
-        RouteStep step = stepWithItems();
-        if (step == null) return;
-        filteredStep = step;
-
-        Set<String> requiredNames = new HashSet<>();
-        for (List<String> group : bankItemManager.parseItemList(step.getItemList())) {
-            for (String alt : group) requiredNames.add(bankItemManager.parseItemName(alt).toLowerCase().trim());
-        }
-
-        Widget itemContainer = client.getWidget(InterfaceID.Bankmain.ITEMS);
-        if (itemContainer == null) return;
-        Widget[] items = itemContainer.getDynamicChildren();
-        if (items == null) return;
-
-        if (saved.isEmpty()) {
-            for (Widget item : items) {
-                if (item == null) continue;
-                saved.put(item.getIndex(), new int[]{item.getOriginalX(), item.getOriginalY(), item.isHidden() ? 1 : 0});
-            }
-            Widget title = client.getWidget(InterfaceID.Bankmain.TITLE);
-            if (title != null) savedTitle = title.getText();
-        }
-
-        // Keep this step's items, in bank order; hide everything else
-        List<Widget> keep = new ArrayList<>();
-        for (Widget item : items) {
-            if (item == null) continue;
-            int[] before = saved.get(item.getIndex());
-            boolean wasHidden = before != null ? before[2] == 1 : item.isHidden();
-            if (item.getItemId() <= 0 || wasHidden) { item.setHidden(true); continue; }
-            String name = itemManager.getItemComposition(item.getItemId()).getName();
-            boolean wanted = name != null && requiredNames.stream().anyMatch(r -> BankItemManager.nameMatches(r, name));
-            if (wanted) keep.add(item);
-            else item.setHidden(true);
-        }
-        for (int i = 0; i < keep.size(); i++) {
-            Widget item = keep.get(i);
-            item.setHidden(false);
-            item.setOriginalX(ITEM_ROW_START + (i % COLUMNS) * ITEM_SPACING_X);
-            item.setOriginalY((i / COLUMNS) * ITEM_SPACING_Y);
-            item.revalidate();
-        }
-        int rows = (keep.size() + COLUMNS - 1) / COLUMNS;
-        itemContainer.setScrollY(0);
-        itemContainer.setScrollHeight(Math.max(itemContainer.getHeight(), rows * ITEM_SPACING_Y));
-        itemContainer.revalidateScroll();
-
-        Widget title = client.getWidget(InterfaceID.Bankmain.TITLE);
-        if (title != null) title.setText("Route: " + step.getName());
+        if (itemContainer != null) itemContainer.setScrollY(0);
+        bankSearch.reset(true);
     }
 
     public void reset() {
-        if (filterActive) {
-            restore();
-            bankSearch.reset(true);
-        }
+        boolean wasActive = filterActive;
         filterActive = false;
+        if (wasActive) bankSearch.reset(true);
         filteredStep = null;
         background = null;
         icon = null;

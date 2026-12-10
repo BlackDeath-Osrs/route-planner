@@ -60,6 +60,18 @@ public class Route {
         return getAllSteps();
     }
 
+    /** Whether {@code step} cleans or notes the harvest of a patch whose crop turned out to be dead:
+     *  the last patch step before it was worked, and found dead. */
+    public boolean isChoreOfDeadPatch(RouteStep step) {
+        if (step == null || !step.isHarvestChore()) return false;
+        RouteStep patch = null;
+        for (RouteStep s : getAllSteps()) {
+            if (s == step) return patch != null && patch.isCompleted() && patch.isFarmDead();
+            if (s.hasFarmPatch()) patch = s;
+        }
+        return false;
+    }
+
     public void migrateIfNeeded() {
         if (sections == null) sections = new ArrayList<>();
         if (sections.isEmpty() && legacySteps != null && !legacySteps.isEmpty()) {
@@ -74,7 +86,9 @@ public class Route {
             for (RouteStep st : sec.getSteps()) {
                 if (sec.getId() != null && !sec.getId().equals(st.getSectionId())) st.setSectionId(sec.getId());
                 st.migrateUseUp();
+                st.migrateChoreGoals();
                 st.migrateFarmPatch();
+                st.migrateRecordedTravel();
             }
         }
         // Agility steps saved with the old StepType.AGILITY load with type==null: turn them into
